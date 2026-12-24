@@ -103,6 +103,12 @@ summary{cursor:pointer;font-weight:700;padding:.75rem 0}
         <p class="hint" id="destHint">يقبل رابط «مشاركة ← نسخ الرابط»، ورابط المتصفح، ورمز Plus Code، وكود تضمين الخريطة، والإحداثيات. للرمز المختصر اختر المدينة الصحيحة. اضغط Enter للحساب.</p>
       </div>
 
+      <div class="field">
+        <label for="delayMinutes">دقائق التأخير (اختياري)</label>
+        <input id="delayMinutes" type="text" class="ltr" inputmode="numeric" autocomplete="off" placeholder="0" aria-describedby="delayHint">
+        <p class="hint" id="delayHint">أدخل عدد دقائق التأخير يدويًا. تنضاف 50 هللة لكل دقيقة. إذا ما فيه تأخير، اترك الخانة فاضية.</p>
+      </div>
+
       <div class="row">
         <button type="submit">تحقق من الموقع واحسب السعر</button>
         <button type="button" class="quiet" id="clearBtn">مسح</button>
@@ -123,6 +129,7 @@ summary{cursor:pointer;font-weight:700;padding:.75rem 0}
         <dt>حي الانطلاق</dt><dd id="rNeighborhood"></dd>
         <dt>المسافة</dt><dd id="rKm"></dd>
         <dt>سعر الكيلومتر</dt><dd id="rPerKm"></dd>
+        <dt>زيادة التأخير</dt><dd id="rDelay"></dd>
       </dl>
       <div class="row" style="margin-top:1rem">
         <button type="button" class="quiet" id="copyBtn">نسخ السعر</button>
@@ -986,15 +993,30 @@ var ERR={
 };
 
 var last=null, verifiedDest=null;
-function invalidateRoute(){resolveVersion++;last=null;verifiedDest=null;$("result").hidden=true;$("resolveStatus").hidden=true;$("areaStatus").hidden=true;$("error").hidden=true;}
+function invalidateRoute(){resolveVersion++;last=null;verifiedDest=null;$("delayMinutes").removeAttribute("aria-invalid");$("result").hidden=true;$("resolveStatus").hidden=true;$("areaStatus").hidden=true;$("error").hidden=true;}
 $("destLink").addEventListener("input",invalidateRoute);
 $("neighborhood").addEventListener("change",function(){if(verifiedDest)calculate(true);});
 function showError(msg,focusId){ var e=$("error"); e.textContent=msg; e.hidden=false; $("result").hidden=true; last=null; if(focusId) $(focusId).focus(); }
+
+var DELAY_RATE=0.5;
+function readDelayMinutes(){
+  var value=$("delayMinutes").value.trim()
+    .replace(/[٠-٩]/g,function(d){return '٠١٢٣٤٥٦٧٨٩'.indexOf(d);})
+    .replace(/[۰-۹]/g,function(d){return '۰۱۲۳۴۵۶۷۸۹'.indexOf(d);});
+  if(value==="") return 0;
+  var minutes=Number(value);
+  return /^\d+$/.test(value)&&Number.isSafeInteger(minutes)?minutes:null;
+}
+function formatPrice(price){ return (Number.isInteger(price)?nf:nf1).format(price); }
+$("delayMinutes").addEventListener("change",function(){
+  if(last||this.hasAttribute("aria-invalid")) calculate(true);
+});
 
 var resolveVersion=0;
 async function calculate(quiet){
  var version=++resolveVersion;
   $("error").hidden=true;
+  $("delayMinutes").removeAttribute("aria-invalid");
   if($("city").value===""){ showError("اختر المدينة أولًا.","city"); return; }
   var c=CITIES[+$("city").value], center={lat:c[1],lng:c[2]};
   var dest=verifiedDest||parseMapInput($("destLink").value,center);
@@ -1023,30 +1045,40 @@ async function calculate(quiet){
   var origin={lat:neighborhood[2],lng:neighborhood[3]};
   var straight=haversine(origin,dest);
   var km=Math.max(1,straight*1.35);
-  var price=Math.ceil(Math.max(settings.min, settings.base+settings.perKm*km));
+  var minutes=readDelayMinutes();
+  if(minutes===null){
+    $("delayMinutes").setAttribute("aria-invalid","true");
+    showError("أدخل عدد دقائق التأخير كرقم صحيح غير سالب، أو اترك الخانة فاضية.",quiet?null:"delayMinutes");
+    return;
+  }
+  var delayFee=minutes*DELAY_RATE;
+  var basePrice=Math.ceil(Math.max(settings.min, settings.base+settings.perKm*km));
+  var price=basePrice+delayFee;
 
-  $("price").innerHTML=""; $("price").append(nf.format(price)+" ");
+  $("price").innerHTML=""; $("price").append(formatPrice(price)+" ");
   var sm=document.createElement("small"); sm.textContent="ريال"; $("price").appendChild(sm);
   $("rCity").textContent=c[0];
   $("rArea").textContent=areaText;
   $("rNeighborhood").textContent=neighborhood[1];
   $("rKm").textContent=nf1.format(km)+" كم";
   $("rPerKm").textContent=nf1.format(settings.perKm)+" ريال";
+  $("rDelay").textContent=formatPrice(delayFee)+" ريال ("+nf.format(minutes)+" د)";
 
-  last={city:c[0],neighborhood:neighborhood[1],km:km,price:price};
+  last={city:c[0],neighborhood:neighborhood[1],km:km,price:price,minutes:minutes,delayFee:delayFee};
   $("result").hidden=false;
   var slip=$("slip"); slip.classList.remove("enter"); void slip.offsetWidth; slip.classList.add("enter");
-  var summary="سعر التوصيل "+nf.format(price)+" ريال، المسافة "+nf1.format(km)+" كم.";
+  var summary="سعر التوصيل "+formatPrice(price)+" ريال، المسافة "+nf1.format(km)+" كم.";
   if(quiet) announce("تم تحديث السعر. "+summary); else { $("h-result").focus(); announce(summary); }
 }
 function announce(t){ var l=$("live"); l.textContent=""; setTimeout(function(){l.textContent=t;},60); }
 
 $("form").addEventListener("submit",function(e){ e.preventDefault(); calculate(false); });
-$("clearBtn").addEventListener("click",function(){ $("destLink").value=""; invalidateRoute(); $("destLink").focus(); announce("تم المسح"); });
+$("clearBtn").addEventListener("click",function(){ $("destLink").value=""; $("delayMinutes").value=""; invalidateRoute(); $("destLink").focus(); announce("تم المسح"); });
 
 $("copyBtn").addEventListener("click",function(){
   if(!last) return;
-  var t="سعر التوصيل التقديري من "+last.neighborhood+" في "+last.city+": "+nf.format(last.price)+" ريال (المسافة "+nf1.format(last.km)+" كم)";
+  var t="سعر التوصيل التقديري من "+last.neighborhood+" في "+last.city+": "+formatPrice(last.price)+" ريال (المسافة "+nf1.format(last.km)+" كم)";
+  if(last.minutes>0) t+="، يشمل زيادة التأخير "+formatPrice(last.delayFee)+" ريال ("+nf.format(last.minutes)+" د)";
   function done(){ announce("تم نسخ السعر"); }
   function fallback(){ var ta=document.createElement("textarea"); ta.value=t; ta.setAttribute("readonly",""); ta.style.position="fixed"; ta.style.opacity="0"; document.body.appendChild(ta); ta.select();
     try{document.execCommand("copy"); done();}catch(e){announce("تعذّر النسخ");} document.body.removeChild(ta); $("copyBtn").focus(); }
